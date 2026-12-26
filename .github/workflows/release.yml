@@ -43,6 +43,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4 # gh release create verifies the tag locally
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
