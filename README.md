@@ -28,11 +28,35 @@ no simulated data — every value comes from procfs, sysfs, or NVML.
 | Key | Action |
 | --- | --- |
 | `q` | quit |
+| `d` | details view (temperatures, clocks, fans, network, disk speeds) |
+| `p` | details only: grouped programs / individual processes |
 | `s` | cycle process sorting (cpu / memory / gpu / vram) |
 | `r` | refresh immediately |
-| `p` / `g` / `t` | toggle processes / GPU / thermals |
 | `h` | help |
 | `Space` | pause / resume |
+
+The default view is deliberately calm: a two-line header (hostname,
+CPU/GPU models, uptime and a health summary — Healthy, a warning count,
+or Critical), one-line aligned bars for CPU (with package temperature),
+RAM, GPU, VRAM and the root filesystem, a load/GPU-power and
+network/disk activity pair, and the five heaviest programs grouped by
+name (with combined VRAM where available; unavailable shows a dash).
+High GPU utilisation is expected work, not a warning; health reacts to
+temperature and capacity pressure only, and a missing CPU temperature
+reports "Health unknown" rather than pretending all is well. Colours
+are muted and per-resource (green CPU, blue RAM, teal GPU, purple VRAM,
+neutral disk); amber marks warnings and red only critical problems.
+The overview caps at 72 columns and fits 80×24. Set `theme = "mono"`
+in the config for a colour-free build (warnings are then carried by
+text and bold alone).
+
+The details view (`d`) keeps the same data as aligned tables — Storage,
+Network (down interfaces hidden) and Top Processes — with meaningful
+thermal labels (CPU package, CPU CCD 1/2, GPU core/hotspot, drive
+model + controller). `p` switches the process table between grouped
+programs and individual processes; CPU% is always % of one logical core.
+At 80×24 the details view drops processes, storage and network first so
+the hardware sections never clip.
 
 ## Usage
 
@@ -59,8 +83,11 @@ defaults (invalid files print a warning to stderr first).
 
 ## Installation
 
+Not yet published to crates.io, so install from source:
+
 ```sh
-cargo install --path .
+cargo install --path .                                  # from a checkout
+cargo install --git https://github.com/maestroi/NodeTop.git
 # or
 cargo build --release   # target/release/nodetop
 ```
@@ -85,12 +112,12 @@ metric is shown as `n/a` / `null`.
 On a Ryzen 9 7950X / Ubuntu 24.04-class host, release build:
 
 - Startup (`--json`, includes a 100 ms warm-up so CPU% has a real delta):
-  **0.23 s** wall clock, **3 MiB** peak RSS.
-- `--json --watch` at a 1 s interval: **~1.0%** of one logical core,
-  **~27 MiB** RSS (process scans dominate; the default 2 s hardware /
-  5 s process intervals are cheaper). Targets in the brief were <1% CPU
-  and <30 MiB — met for memory, approximately met for CPU at the faster
-  1 s interval.
+  **0.24 s** wall clock, **22 MiB** peak RSS.
+- TUI overview, release build: **~1%** of one logical core, **~24 MiB**
+  RSS (sampled over the first seconds; process scans dominate).
+- `--json --watch` at a 1 s interval: **~2.6%** of one logical core over
+  a 6 s run, **~23 MiB** RSS. The default 2 s hardware / 5 s process
+  intervals are cheaper.
 
 ## Development
 
@@ -101,8 +128,9 @@ cargo test --all-targets
 ```
 
 Tests cover procfs/sysfs parsers, rate calculations and counter resets,
-config validation, JSON serialisation, and `TestBackend` rendering at
-80×24 and 160×48. No test requires a GPU or root.
+config validation, JSON serialisation, and `TestBackend` rendering of
+both views at 80×24, 100×30, 120×40, 160×48 and 200×60. No test
+requires a GPU or root.
 
 ## License
 

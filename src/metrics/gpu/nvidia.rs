@@ -1,5 +1,5 @@
 use super::super::snapshot::GpuInfo;
-use super::GpuProvider;
+use super::{strip_vendor_prefix, GpuProvider};
 use nvml_wrapper::enum_wrappers::device::{Clock, ClockId, TemperatureSensor};
 use nvml_wrapper::enums::device::UsedGpuMemory;
 use nvml_wrapper::Nvml;
@@ -47,7 +47,10 @@ impl GpuProvider for NvidiaProvider {
                 vendor: "NVIDIA".into(),
                 ..Default::default()
             };
-            info.model = device.name().ok().filter(|s| !s.trim().is_empty());
+            info.model = device.name().ok().and_then(|s| {
+                let trimmed = strip_vendor_prefix(s.trim(), "NVIDIA");
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            });
             info.utilization_pct = device.utilization_rates().ok().map(|u| u.gpu as f64);
             if let Ok(m) = device.memory_info() {
                 info.vram_used_bytes = Some(m.used);

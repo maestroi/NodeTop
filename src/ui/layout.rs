@@ -3,8 +3,10 @@
 pub fn visible_sections(desired: &[(&'static str, usize)], height: u16) -> Vec<&'static str> {
     let mut kept: Vec<(&'static str, usize)> = desired.to_vec();
     let budget = height.saturating_sub(4) as usize; // header 3 + footer 1
-                                                    // Drop order: least critical first.
-    for id in ["thermals", "storage", "network", "gpu"] {
+                                                    // Drop order: least critical first. In the details view the
+                                                    // ungrouped process table goes before GPU/thermals, so small
+                                                    // terminals still show the hardware detail `d` was pressed for.
+    for id in ["processes", "storage", "network", "thermals", "gpu"] {
         if kept.iter().map(|(_, h)| h).sum::<usize>() > budget {
             kept.retain(|(name, _)| *name != id);
         }
@@ -36,9 +38,11 @@ mod tests {
             ("network", 5),
             ("processes", 7),
         ];
-        // 24 rows -> budget 20; cpu+memory+processes = 15 kept.
+        // 24 rows -> budget 20; processes, storage and network drop,
+        // keeping the hardware detail (cpu, memory, gpu, thermals).
         let got = visible_sections(&d, 24);
-        assert!(got.contains(&"cpu") && got.contains(&"memory") && got.contains(&"processes"));
-        assert!(!got.contains(&"thermals"));
+        assert!(got.contains(&"cpu") && got.contains(&"memory") && got.contains(&"gpu"));
+        assert!(got.contains(&"thermals"));
+        assert!(!got.contains(&"processes") && !got.contains(&"storage"));
     }
 }

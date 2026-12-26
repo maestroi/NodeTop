@@ -1,6 +1,6 @@
 use super::super::snapshot::GpuInfo;
 use super::super::{parse_u64, read};
-use super::GpuProvider;
+use super::{strip_vendor_prefix, GpuProvider};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -70,7 +70,8 @@ impl GpuProvider for AmdProvider {
                         .find(|l| l.starts_with("DEVICE_LABEL="))
                         .map(|l| l.trim_start_matches("DEVICE_LABEL=").to_string())
                 })
-                .filter(|s| !s.is_empty());
+                .filter(|s| !s.is_empty())
+                .map(|s| strip_vendor_prefix(s.trim(), "AMD").to_string());
             info.utilization_pct = read(&device.join("gpu_busy_percent"))
                 .and_then(|s| parse_u64(&s))
                 .map(|v| v as f64);

@@ -34,29 +34,25 @@ pub fn fmt_temp(temp: Option<f64>) -> String {
     }
 }
 
-/// Compact horizontal bar, e.g. `██████░░░░░░ 42.0%`.
-pub fn bar(pct: Option<f64>, width: usize) -> Vec<Span<'static>> {
+/// Horizontal bar in `color`; the unfilled track uses `track`.
+pub fn bar(pct: Option<f64>, width: usize, color: Color, track: Color) -> Vec<Span<'static>> {
     let width = width.max(4);
     let pct = pct.unwrap_or(0.0).clamp(0.0, 100.0);
     let filled = ((pct / 100.0) * width as f64).round() as usize;
     let filled = filled.min(width);
-    let color = super::theme::pct_color(pct);
     vec![
         Span::styled("█".repeat(filled), Style::default().fg(color)),
+        Span::styled("░".repeat(width - filled), Style::default().fg(track)),
         Span::styled(
-            "░".repeat(width - filled),
-            Style::default().fg(Color::DarkGray),
+            format!(" {}", fmt_pct(Some(pct))),
+            Style::default().fg(color),
         ),
-        Span::raw(format!(" {}", fmt_pct(Some(pct)))),
     ]
 }
 
-pub fn title(text: &str) -> Line<'static> {
+pub fn title(text: &str, theme: super::theme::Theme) -> Line<'static> {
     Line::from(vec![
-        Span::styled(
-            text.to_string(),
-            Style::default().fg(super::theme::accent()),
-        ),
+        Span::styled(text.to_string(), theme.heading_style()),
         Span::styled(" ", Style::default()),
     ])
 }
@@ -75,10 +71,13 @@ mod tests {
 
     #[test]
     fn bar_width_and_missing() {
-        let spans = bar(Some(50.0), 10);
+        let spans = bar(Some(50.0), 10, Color::Green, Color::DarkGray);
         let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("█████░░░░░"));
-        let text: String = bar(None, 10).iter().map(|s| s.content.as_ref()).collect();
+        let text: String = bar(None, 10, Color::Green, Color::DarkGray)
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
         assert!(text.contains("░░░░░░░░░░"));
     }
 }

@@ -5,6 +5,11 @@ edition = "2021"
 description = "Lightweight Linux system monitor"
 license = "MIT"
 rust-version = "1.74"
+homepage = "https://github.com/maestroi/NodeTop"
+repository = "https://github.com/maestroi/NodeTop"
+readme = "README.md"
+keywords = ["system-monitor", "tui", "linux", "top", "hardware"]
+categories = ["command-line-utilities", "os::tools-unix"]
 
 [[bin]]
 name = "nodetop"

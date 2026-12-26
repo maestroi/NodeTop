@@ -70,7 +70,7 @@ pub fn help_text() -> &'static str {
        --version        Print version\n\
        --help           Print this help\n\
      \n\
-     Keys: q quit, s sort, r refresh, p processes, g gpu, t thermals, h help, Space pause\n"
+     Keys: q quit, d details, s sort, r refresh, h help, Space pause\n"
 }
 
 #[cfg(test)]

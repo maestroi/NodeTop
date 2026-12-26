@@ -33,6 +33,106 @@ impl SortKey {
     }
 }
 
+/// One row of the calm Programs list: all processes sharing a name,
+/// aggregated. Sorted by the active sort key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupedProcess {
+    pub name: String,
+    pub count: usize,
+    pub cpu_pct: f64,
+    pub memory_bytes: u64,
+    pub memory_pct: f64,
+    pub vram_bytes: Option<u64>,
+}
+
+fn group_key(g: &GroupedProcess, sort: SortKey) -> f64 {
+    match sort {
+        SortKey::Cpu => g.cpu_pct,
+        SortKey::Memory => g.memory_bytes as f64,
+        SortKey::GpuUtil => 0.0,
+        SortKey::Vram => g.vram_bytes.unwrap_or(0) as f64,
+    }
+}
+
+pub fn group_processes(procs: &[ProcessInfo], sort: SortKey, max: usize) -> Vec<GroupedProcess> {
+    let mut by_name: std::collections::HashMap<&str, GroupedProcess> =
+        std::collections::HashMap::new();
+    for p in procs {
+        let entry = by_name
+            .entry(p.name.as_str())
+            .or_insert_with(|| GroupedProcess {
+                name: p.name.clone(),
+                count: 0,
+                cpu_pct: 0.0,
+                memory_bytes: 0,
+                memory_pct: 0.0,
+                vram_bytes: None,
+            });
+        entry.count += 1;
+        entry.cpu_pct += p.cpu_pct;
+        entry.memory_bytes += p.memory_bytes;
+        entry.memory_pct += p.memory_pct;
+        if let Some(v) = p.vram_bytes {
+            *entry.vram_bytes.get_or_insert(0) += v;
+        }
+    }
+    let mut groups: Vec<GroupedProcess> = by_name.into_values().collect();
+    groups.sort_by(|a, b| {
+        group_key(b, sort)
+            .partial_cmp(&group_key(a, sort))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    groups.truncate(max);
+    groups
+}
+
+/// Keep the previous order unless a group is *clearly* heavier: it must
+/// beat the group above it by >15% and, for percentages, by >1 point.
+/// Small jitters therefore never shuffle the list.
+pub fn stabilize_groups(
+    prev: &[GroupedProcess],
+    desired: Vec<GroupedProcess>,
+    sort: SortKey,
+) -> Vec<GroupedProcess> {
+    if prev.is_empty() {
+        return desired;
+    }
+    let mut rows: Vec<GroupedProcess> = Vec::new();
+    for old in prev {
+        if let Some(g) = desired.iter().find(|d| d.name == old.name) {
+            if !rows.iter().any(|r| r.name == g.name) {
+                rows.push(g.clone());
+            }
+        }
+    }
+    for g in &desired {
+        if !rows.iter().any(|r| r.name == g.name) {
+            rows.push(g.clone());
+        }
+    }
+    let mut i = 1;
+    while i < rows.len() {
+        if clearly_better(&rows[i], &rows[i - 1], sort) {
+            rows.swap(i, i - 1);
+            if i > 1 {
+                i -= 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    rows
+}
+
+fn clearly_better(a: &GroupedProcess, b: &GroupedProcess, sort: SortKey) -> bool {
+    let (ka, kb) = (group_key(a, sort), group_key(b, sort));
+    match sort {
+        SortKey::Cpu | SortKey::GpuUtil => ka > kb * 1.15 + 1.0,
+        SortKey::Memory | SortKey::Vram => ka > kb * 1.15 && ka - kb >= 8.0 * 1024.0 * 1024.0,
+    }
+}
+
 #[derive(Clone)]
 struct Sample {
     cpu_ticks: u64,
@@ -55,12 +155,13 @@ pub fn parse_stat(text: &str) -> Option<(String, u64, u64)> {
     Some((name, utime + stime, start))
 }
 
-pub fn parse_status_rss(text: &str) -> Option<u64> {
-    text.lines()
-        .find(|l| l.starts_with("VmRSS:"))
-        .and_then(|l| l.split_whitespace().nth(1))
+/// Resident bytes from the one-line `statm` (field 2 = resident pages).
+/// Cheaper than parsing the whole `status` file for every PID.
+pub fn parse_statm_rss(text: &str, page_size: u64) -> Option<u64> {
+    text.split_whitespace()
+        .nth(1)
         .and_then(|v| v.parse::<u64>().ok())
-        .map(|kb| kb * 1024)
+        .map(|pages| pages * page_size)
 }
 
 pub struct ProcessCollector {
@@ -123,8 +224,8 @@ impl ProcessCollector {
             else {
                 continue;
             };
-            let memory_bytes = read(&dir.join("status"))
-                .and_then(|s| parse_status_rss(&s))
+            let memory_bytes = read(&dir.join("statm"))
+                .and_then(|s| parse_statm_rss(&s, 4096))
                 .unwrap_or(0);
             // CPU%: interval delta when we have a previous sample, else
             // average since process start.
@@ -224,12 +325,72 @@ mod tests {
         assert_eq!(parse_stat("no parens"), None);
     }
 
+    fn grouped(name: &str, cpu: f64) -> GroupedProcess {
+        GroupedProcess {
+            name: name.into(),
+            count: 1,
+            cpu_pct: cpu,
+            memory_bytes: 0,
+            memory_pct: 0.0,
+            vram_bytes: None,
+        }
+    }
+
+    #[test]
+    fn groups_by_name_and_sums() {
+        let mk = |name: &str, pid: u32, cpu: f64, mem: u64| ProcessInfo {
+            pid,
+            name: name.into(),
+            cpu_pct: cpu,
+            memory_bytes: mem,
+            memory_pct: 0.0,
+            gpu_pct: None,
+            vram_bytes: None,
+        };
+        let groups = group_processes(
+            &[
+                mk("firefox", 1, 10.0, 100),
+                mk("firefox", 2, 5.0, 50),
+                mk("sshd", 3, 1.0, 10),
+            ],
+            SortKey::Cpu,
+            5,
+        );
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].name, "firefox");
+        assert_eq!(groups[0].count, 2);
+        assert_eq!(groups[0].cpu_pct, 15.0);
+        assert_eq!(groups[0].memory_bytes, 150);
+    }
+
+    #[test]
+    fn order_stays_put_for_small_differences() {
+        let prev = vec![grouped("a", 10.0), grouped("b", 9.0)];
+        let desired = vec![grouped("b", 9.5), grouped("a", 10.0)];
+        let rows = stabilize_groups(&prev, desired, SortKey::Cpu);
+        assert_eq!(
+            rows.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+    }
+
+    #[test]
+    fn order_changes_only_when_clearly_heavier() {
+        let prev = vec![grouped("a", 10.0), grouped("b", 9.0)];
+        let desired = vec![grouped("b", 20.0), grouped("a", 10.0)];
+        let rows = stabilize_groups(&prev, desired, SortKey::Cpu);
+        assert_eq!(
+            rows.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a"]
+        );
+    }
+
     #[test]
     fn parse_rss() {
         assert_eq!(
-            parse_status_rss("Name:\tfoo\nVmRSS:\t    2048 kB\n"),
-            Some(2048 * 1024)
+            parse_statm_rss("100 2048 100 0 0 0 0", 4096),
+            Some(2048 * 4096)
         );
-        assert_eq!(parse_status_rss("Name:\tfoo\n"), None);
+        assert_eq!(parse_statm_rss("", 4096), None);
     }
 }

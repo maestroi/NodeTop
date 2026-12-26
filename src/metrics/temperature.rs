@@ -28,6 +28,13 @@ impl ThermalCollector {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            // NVMe hwmon entries say "Composite" for every drive; name them
+            // after the drive they belong to instead.
+            let drive_label = if name == "nvme" {
+                Some(nvme_drive_label(&self.sys_root, &dir))
+            } else {
+                None
+            };
             // Only well-known sensor chips by default; unidentified hwmon
             // devices (e.g. wireless cards) are skipped unless labelled.
             let known = matches!(
@@ -58,9 +65,13 @@ impl ThermalCollector {
                 if let Some(temp) =
                     read(&dir.join(format!("temp{idx}_input"))).and_then(|s| parse_f64(&s))
                 {
-                    let label = read(&dir.join(format!("temp{idx}_label")))
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
+                    let label = drive_label
+                        .clone()
+                        .or_else(|| {
+                            read(&dir.join(format!("temp{idx}_label")))
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                        })
                         .unwrap_or_else(|| format!("{name} {idx}"));
                     if known || read(&dir.join(format!("temp{idx}_label"))).is_some() {
                         let kind = kind_for(&name, &label);
@@ -82,11 +93,11 @@ impl ThermalCollector {
                 }
             }
         }
-        // Deterministic order: kind then label; drop exact duplicates.
+        // Deterministic order: kind then label. No dedup: two identical
+        // drives legitimately report the same label at similar temps.
         sensors.sort_by(|a, b| {
             (a.kind.as_str(), a.label.as_str()).cmp(&(b.kind.as_str(), b.label.as_str()))
         });
-        sensors.dedup_by(|a, b| a.label == b.label && (a.temp_c - b.temp_c).abs() < 0.5);
         fans.sort_by(|a, b| a.label.cmp(&b.label));
         (sensors, fans)
     }
@@ -103,6 +114,26 @@ impl ThermalCollector {
                     || l == "temp1" && s.kind == "cpu"
             })
             .map(|s| s.temp_c)
+    }
+}
+
+/// Friendly name for an NVMe hwmon entry, e.g. its model from
+/// `/sys/class/nvme/nvme1/model`, falling back to `NVMe nvme1`.
+fn nvme_drive_label(sys_root: &std::path::Path, hwmon_dir: &std::path::Path) -> String {
+    let controller = std::fs::read_link(hwmon_dir.join("device"))
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_default();
+    if controller.is_empty() {
+        return "NVMe".into();
+    }
+    match read(&join(sys_root, &["class", "nvme", &controller, "model"]))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        // Controller suffix keeps identical models on different drives apart.
+        Some(model) => format!("{model} ({controller})"),
+        None => format!("NVMe {controller}"),
     }
 }
 
@@ -134,6 +165,27 @@ mod tests {
         assert_eq!(kind_for("amdgpu", "edge"), "gpu");
         assert_eq!(kind_for("nvme", "Composite"), "nvme");
         assert_eq!(kind_for("it87", "in0"), "other");
+    }
+
+    #[test]
+    fn nvme_sensor_named_by_drive() {
+        let root = std::env::temp_dir().join(format!("nodetop-hwmon-{}", std::process::id()));
+        let hwmon = root.join("class/hwmon/hwmon0");
+        std::fs::create_dir_all(&hwmon).unwrap();
+        std::fs::write(hwmon.join("name"), "nvme\n").unwrap();
+        std::fs::write(hwmon.join("temp1_input"), "42500\n").unwrap();
+        std::fs::write(hwmon.join("temp1_label"), "Composite\n").unwrap();
+        std::fs::create_dir_all(root.join("class/nvme/nvme1")).unwrap();
+        std::fs::write(root.join("class/nvme/nvme1/model"), "WD_BLACK SN850X\n").unwrap();
+        std::os::unix::fs::symlink("../../nvme/nvme1", hwmon.join("device")).unwrap();
+        let c = ThermalCollector {
+            sys_root: root.clone(),
+        };
+        let (sensors, _) = c.collect();
+        assert_eq!(sensors.len(), 1);
+        assert_eq!(sensors[0].label, "WD_BLACK SN850X (nvme1)");
+        assert!((sensors[0].temp_c - 42.5).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

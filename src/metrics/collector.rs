@@ -50,6 +50,12 @@ impl Collector {
         }
     }
 
+    /// Full (ungrouped) process list from the last process refresh,
+    /// used by the TUI's grouped Programs list.
+    pub fn last_processes(&self) -> Vec<super::snapshot::ProcessInfo> {
+        self.last_processes.clone()
+    }
+
     pub fn collect(
         &mut self,
         sort: SortKey,
@@ -89,14 +95,23 @@ impl Collector {
         snap.storage = self.storage.collect();
         snap.network = self.network.collect();
         if update_processes {
+            // Fetch extra rows: grouping by name in the UI needs more
+            // candidates than the five groups it displays.
             self.last_processes = self.processes.collect(
                 snap.memory.total_bytes,
                 &gpu_vram_by_pid,
                 sort,
-                max_processes,
+                max_processes.saturating_mul(4).max(1),
             );
         }
-        snap.processes = self.last_processes.clone();
+        // Snapshots (JSON) keep the classic top-N; the TUI groups from
+        // `last_processes()` instead.
+        snap.processes = self
+            .last_processes
+            .iter()
+            .take(max_processes)
+            .cloned()
+            .collect();
         snap
     }
 }
