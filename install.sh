@@ -5,7 +5,14 @@
 set -euo pipefail
 
 REPO="maestroi/NodeTop"
-PREFIX="${PREFIX:-$HOME/.local/bin}"
+# Root installs system-wide; everyone else gets ~/.local/bin.
+if [ -z "${PREFIX:-}" ]; then
+    if [ "$(id -u)" -eq 0 ]; then
+        PREFIX="/usr/local/bin"
+    else
+        PREFIX="$HOME/.local/bin"
+    fi
+fi
 
 case "$(uname -s)" in
     Linux) ;;
