@@ -83,7 +83,19 @@ defaults (invalid files print a warning to stderr first).
 
 ## Installation
 
-Not yet published to crates.io, so install from source:
+One-liner — downloads the latest release, verifies its checksum, and
+installs to `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/maestroi/NodeTop/main/install.sh | bash
+```
+
+Or grab a tarball by hand from
+[Releases](https://github.com/maestroi/NodeTop/releases/latest)
+(x86_64 or aarch64), extract it, and copy `nodetop` to a directory on
+your `PATH` (e.g. `~/.local/bin` or `/usr/local/bin`).
+
+Not yet published to crates.io; to build from source instead:
 
 ```sh
 cargo install --path .                                  # from a checkout
