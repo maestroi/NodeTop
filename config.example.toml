@@ -1,0 +1,31 @@
+# NodeTop configuration — copy to ~/.config/nodetop/config.toml
+# All values are optional; defaults shown.
+
+hardware_interval_ms = 2000
+process_interval_ms = 5000
+cpu_smoothing_window_secs = 10
+max_processes = 5
+per_core_cpu = false
+theme = "default"
+units = "metric"
+
+[sections]
+cpu = true
+memory = true
+gpu = true
+thermals = true
+storage = true
+network = true
+processes = true
+
+[thresholds]
+warning_c = 80.0
+critical_c = 90.0
+
+[network]
+include_loopback = false
+include_virtual = false
+
+[storage]
+include_tmpfs = false
+exclude_mounts = []
